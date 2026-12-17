@@ -127,6 +127,11 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 footer{margin-top:20px;color:var(--muted);font-size:13px;display:grid;gap:6px;max-width:80ch}
 footer p{margin:0}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.karet-opt{display:flex;flex-wrap:wrap;gap:10px 24px}
+.putar{touch-action:pan-y;cursor:grab;user-select:none;-webkit-user-select:none}
+.putar:active{cursor:grabbing}
+#v-close.putar{flex:1;display:flex;align-items:center;overflow:hidden;margin-top:6px}
+#v-close.putar svg{overflow:visible}
 @media (min-width:920px){
   .layout{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);align-items:start}
   .left{display:grid;gap:12px;position:sticky;top:calc(env(safe-area-inset-top,0px) + 12px);align-self:start}
@@ -154,7 +159,7 @@ footer p{margin:0}
     <div class="left">
     <section class="stage" aria-label="Pratinjau tag">
       <div class="stage-views">
-        <div class="view"><div class="view-label">Close-up</div><div id="v-close"></div></div>
+        <div class="view"><div class="view-label" id="lbl-close">Close-up</div><div id="v-close"></div></div>
         <div class="view"><div class="view-label" id="lbl-ctx">Di jam</div><div id="v-ctx"></div></div>
       </div>
     </section>
@@ -190,6 +195,10 @@ footer p{margin:0}
       <section class="panel" aria-labelledby="h-shape">
         <h2 id="h-shape">Bentuk</h2>
         <div class="seg" id="shape-seg"></div>
+        <div class="karet-opt" id="karet-opt" hidden>
+          <div><div class="minilabel">Pelat di karet</div><div class="seg" id="pasang-seg"></div></div>
+          <div><div class="minilabel">Pratinjau</div><div class="seg" id="lihat-seg"></div></div>
+        </div>
         <p class="note" id="shape-note"></p>
       </section>
 
@@ -329,6 +338,7 @@ footer p{margin:0}
   ];
   const SHAPES_ALL = [
     {id:'watch', label:'Watch Tag', note:'Selongsong stainless 316L yang diselipkan ke strap jam. Tinggi 10 mm, lebar mengikuti strap.'},
+    {id:'karet', label:'Watch Tag Karet', tag:'Konsep', konsep:true, note:'Badan karet lentur dengan pelat stainless bergrafir yang tertanam di muka depan. Tinggi 13 mm, lebar mengikuti strap. Masih konsep, belum dijual.'},
     {id:'shoe', label:'Shoe Tag', note:'Pelat stainless 316L sekitar 30 x 10 mm yang dipasang di tali sepatu. Satu ukuran untuk semua sepatu.'},
   ];
   const SHAPES = SHAPES_ALL.filter(s => TEAM || !s.team);
@@ -339,7 +349,7 @@ footer p{margin:0}
     ['Identitas', ['NAMA CREW','JRF 2026']]
   ];
   const PLATE_DEFAULT = ['NAMA LENGKAP','JAKARTA 1990','GOL. DARAH O+','ALERGI: TIDAK ADA','ICE: NAMA 08XX XXXX XXXX','ICE: NAMA 08XX XXXX XXXX'];
-  const DEFAULT = {shape:'watch', width:22, watchKey:null, finish:'brushed', font:'barlow', strap:'black', two:true, upper:true, watchLines:['SUB 4','JRF 2026'], shoeLine:'KAMU BISA', plateLines:PLATE_DEFAULT.slice(), focusLine:0};
+  const DEFAULT = {shape:'watch', width:22, watchKey:null, finish:'brushed', font:'barlow', strap:'black', two:true, upper:true, watchLines:['SUB 4','JRF 2026'], shoeLine:'KAMU BISA', plateLines:PLATE_DEFAULT.slice(), focusLine:0, pasang:'selip', lihat:'3d'};
   // Kunci penyimpanan sengaja tetap memakai nama lama (LifeTag) supaya perbandingan dan kalibrasi yang sudah tersimpan di HP tidak hilang.
   const STORE = 'lifetag.proto.state', PINS = 'lifetag.proto.pins', PPM = 'lifetag.proto.ppm';
 
@@ -386,13 +396,15 @@ footer p{margin:0}
   if(!Array.isArray(st.watchLines) || st.watchLines.length < 2) st.watchLines = DEFAULT.watchLines.slice();
   if(!Array.isArray(st.plateLines) || st.plateLines.length !== 6) st.plateLines = PLATE_DEFAULT.slice();
   if(SHAPES.every(s => s.id !== st.shape)) st.shape = 'watch';
+  // Link yang langsung membuka Watch Tag Karet, untuk ditunjukkan ke orang: alamat halaman + #karet
+  if(location.hash === '#karet'){ st.shape = 'karet'; st.lihat = '3d'; history.replaceState(null, '', location.pathname + location.search); }
   let pins = load(PINS, []); if(!Array.isArray(pins)) pins = [];
   let ppm = Number(load(PPM, 96/25.4)) || 96/25.4;
 
   const byId = (arr, id) => arr.find(x => x.id === id) || arr[0];
   const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const mm = n => (Math.round(n*10)/10).toString().replace('.', ',');
-  const isWatch = s => s.shape === 'watch' || s.shape === 'slot';
+  const isWatch = s => s.shape === 'watch' || s.shape === 'karet' || s.shape === 'slot';
   const wname = w => (w.m.toLowerCase().indexOf(w.b.toLowerCase()) === 0 ? w.m : w.b + ' ' + w.m);
 
   const ctx2d = document.createElement('canvas').getContext('2d');
@@ -402,6 +414,7 @@ footer p{margin:0}
   }
 
   function geom(s){
+    if(s.shape === 'karet') return karetGeom(s, karetOf(s));
     if(s.shape === 'watch'){ const W = s.width + 2*WALL; return {w:W, h:FACE_H, boxW:W-3, boxH:FACE_H-2.6, top:1.3, maxCap:s.two ? 3.6 : 5.2, gap:1.1, rx:0.7}; }
     if(s.shape === 'shoe') return {w:30, h:10, boxW:18.4, boxH:7.4, top:1.3, maxCap:5, gap:1, rx:2};
   }
@@ -457,7 +470,162 @@ footer p{margin:0}
   function strapRect(x, y, w, h, c, rx){
     return '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" rx="' + (rx||0) + '" fill="' + c + '" stroke="#000000" stroke-opacity=".22" stroke-width="0.2"/>';
   }
+  const hexrgb = hx => { const n = parseInt(hx.slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+  const mixa = (A, B, k) => { k = Math.max(0, Math.min(1, k)); return A.map((v, i) => v + (B[i] - v)*k); };
+  const rgbs = A => 'rgb(' + A.map(v => Math.round(v)).join(',') + ')';
+  const v3norm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0]/l, a[1]/l, a[2]/l]; };
+  const v3dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+  const LV3 = v3norm([-0.35, 0.6, 0.72]), HV3 = v3norm([LV3[0], LV3[1], LV3[2] + 1]);
+
+  // ---------- Watch Tag Karet: badan karet, pelat stainless bergrafir tertanam ----------
+// Semua ukuran dalam milimeter.
+const KARET = {
+  h: 4.0, H: 13, c: 0.2, t: 0.8,
+  samping: 1.6, belakang: 1.2, ujung: 1.25,
+  tutup: 0.8, tumpang: 0.8, marginTeks: 0.5,
+  rp: 1.0, ro: 1.0, ri: 0.5, rt: 0.4, rj: {selip: 0.4, pres: 0.2}
+};
+// Sumbu: x = lebar strap, y = tebal (muka depan di y negatif), z = searah strap. Pusat rongga di y = 0.
+function karetUkuran(C, W, jenis, h = C.h) {
+  const w = W + C.c, yF = -h / 2 - (C.t + C.tutup), yB = h / 2 + C.belakang, selip = jenis === 'selip', tepi = selip ? C.tumpang : 0;
+  const l = W, p = C.H - 2 * C.ujung, m = C.tumpang + C.marginTeks;
+  return {jenis, W, h, H: C.H, t: C.t, w, oW: w + 2 * C.samping, yF, yB, oT: yB - yF, l, p,
+    yP: selip ? yF + C.tutup : yF,                                                              // muka depan pelat
+    a: l / 2 - tepi, b: p / 2 - tepi, dalam: selip ? C.tutup : C.t, r: C.rp, rj: C.rj[jenis],   // lubang di muka depan: setengah lebar, setengah panjang
+    tw: l - 2 * m, th: p - 2 * m};                                                              // area teks, sama untuk kedua cara pasang
+}
+  const PASANG = [
+    {id:'selip', label:'Berbingkai', note:'Tepi pelat tertutup bingkai karet.'},
+    {id:'pres', label:'Rata', note:'Muka pelat rata dengan karet.'}
+  ];
+  const LIHAT = [{id:'3d', label:'3D'}, {id:'depan', label:'Depan'}];
+  const karetOf = s => karetUkuran(KARET, s.width, byId(PASANG, s.pasang).id);
+  const karetGeom = (s, u) => ({w:u.oW, h:u.H, boxW:u.tw, boxH:u.th, top:(u.H - u.th)/2, maxCap:s.two ? 3 : 5, gap:1.1, rx:0.5});
+  const lihat3D = s => s.shape === 'karet' && s.lihat !== 'depan';
+  // Kotak bersudut bulat sebagai path, titik nol di tengah. a dan b = setengah lebar dan setengah tinggi.
+  function kotak(a, b, r){
+    const n = v => +v.toFixed(3), q = (x, y) => 'A' + n(r) + ' ' + n(r) + ' 0 0 1 ' + n(x) + ' ' + n(y);
+    return 'M' + n(r - a) + ' ' + n(-b) + 'H' + n(a - r) + q(a, r - b) + 'V' + n(b - r) + q(a - r, b) + 'H' + n(r - a) + q(-a, b - r) + 'V' + n(r - b) + q(r - a, -b) + 'Z';
+  }
+  function karetDefs(p){
+    const lg = (id, x2, y2, stops) => '<linearGradient id="' + p + id + '" x1="0" y1="0" x2="' + x2 + '" y2="' + y2 + '">' + stops.map(q => '<stop offset="' + q[0] + '" stop-color="' + q[1] + '" stop-opacity="' + (q[2] == null ? 1 : q[2]) + '"/>').join('') + '</linearGradient>';
+    return lg('k', 1, 0, [[0, '#1F2124'], [.045, '#4D5156'], [.5, '#424549'], [.955, '#383B3F'], [1, '#17181A']]) +
+      lg('t', 0, 1, [[0, '#101113'], [.45, '#26282B'], [1, '#6E7277']]) +
+      lg('u', 0, 1, [[0, '#000000', .5], [1, '#000000', 0]]) + lg('v', 1, 0, [[0, '#000000', .3], [1, '#000000', 0]]);
+  }
+  // Pelat bergrafir dengan bayangan bibir karet di atasnya. Titik nol di tengah tag. nada = gelap (minus) atau kilap (plus) saat diputar.
+  function pelatKaret(s, p, u, nada, lepas){
+    const fin = byId(FINISHES, s.finish), g = karetGeom(s, u), n = v => +v.toFixed(3);
+    let o = face(p, fin, n(-u.l/2), n(-u.p/2), n(u.l), n(u.p), u.r);
+    if(u.jenis === 'selip' && !lepas) o += '<rect x="' + n(-u.a) + '" y="' + n(-u.b) + '" width="' + n(2*u.a) + '" height="1.1" fill="url(#' + p + 'u)"/><rect x="' + n(-u.a) + '" y="' + n(-u.b) + '" width="0.8" height="' + n(2*u.b) + '" fill="url(#' + p + 'v)"/>';
+    if(nada) o += '<path d="' + kotak(u.l/2, u.p/2, u.r) + '" fill="' + (nada < 0 ? '#000000' : '#FFFFFF') + '" fill-opacity="' + Math.min(1, Math.abs(nada)).toFixed(3) + '"/>';
+    return o + textEls(fitLines(s, g), byId(FONTS, s.font), 0, -u.th/2, u.th, fin.ink);
+  }
+  function karetDepan(s, p, u){
+    const X = u.oW/2, Y = u.H/2, luar = kotak(X, Y, .5), buka = kotak(u.a + u.rj, u.b + u.rj, u.r + u.rj);
+    return '<defs>' + karetDefs(p) + '</defs>' + pelatKaret(s, p, u) +
+      '<path d="' + luar + buka + '" fill="url(#' + p + 'k)" fill-rule="evenodd"/><path d="' + buka + kotak(u.a, u.b, u.r) + '" fill="url(#' + p + 't)" fill-rule="evenodd"/>' +
+      '<rect x="' + (0.7 - X).toFixed(3) + '" y="' + (0.14 - Y).toFixed(3) + '" width="' + (2*X - 1.4).toFixed(3) + '" height="0.28" rx="0.14" fill="#FFFFFF" fill-opacity=".16"/><path d="' + luar + '" fill="none" stroke="#0E0F10" stroke-width="0.15"/>';
+  }
+  // 3D tanpa library. Sumbu: x = lebar strap, y = searah strap, z = ke arah mata dari muka depan.
+  // Badannya cembung, jadi urutan gambarnya pasti: isi lubang, kulit luar, lalu yang berada di depan bidang ujung atau muka depan.
+  // o: yaw, pitch, strap (true/false), ext = panjang strap di luar tag, pasang = 0 sampai 1 (pelat di luar sampai terpasang), vb = viewBox.
+  function karet3D(s, p, u, o){
+    const yr = o.yaw*Math.PI/180, pr = o.pitch*Math.PI/180, cy = Math.cos(yr), sy = Math.sin(yr), cp = Math.cos(pr), sp = Math.sin(pr);
+    const M = [[cy, 0, sy], [sp*sy, cp, -sp*cy], [-cp*sy, sp, cp*cy]], tf = q => M.map(r => v3dot(r, q));
+    const fin = byId(FINISHES, s.finish), S = hexrgb(byId(STRAPS, s.strap).c), selip = u.jenis === 'selip';
+    const BAHAN = {karet:[[18, 19, 21], [98, 102, 107]], gelap:[[7, 8, 9], [44, 46, 49]], tali:[mixa(S, [0, 0, 0], .62), mixa(S, [255, 255, 255], .06)], logam:[hexrgb(fin.lo), hexrgb(fin.hi)]};
+    const warna = (nv, b) => {
+      const logam = b === 'logam', li = Math.max(0, v3dot(nv, LV3)), k = Math.max(0, v3dot(nv, HV3));
+      return rgbs(mixa(mixa(BAHAN[b][0], BAHAN[b][1], .1 + .9*li), [255, 255, 255], logam ? .6*Math.pow(k, 28) : b === 'gelap' ? 0 : .12*Math.pow(k, 14)));
+    };
+    let out = '';
+    const titik = v => v[0].toFixed(2) + ' ' + (-v[1]).toFixed(2);
+    const isi = (d, w, extra) => { out += '<path d="' + d + '" fill="' + w + '" stroke="' + w + '" stroke-width="0.06" stroke-linejoin="round"' + (extra || '') + '/>'; };
+    const garis = L => 'M' + L.map(q => titik(tf(q))).join('L') + 'Z';
+    function quad(a, b, c, d, bahan){
+      const v = [a, b, c, d].map(tf), e = v[2].map((x, i) => x - v[0][i]), f = v[3].map((x, i) => x - v[1][i]);
+      const nv = [e[1]*f[2] - e[2]*f[1], e[2]*f[0] - e[0]*f[2], e[0]*f[1] - e[1]*f[0]], l = Math.hypot(nv[0], nv[1], nv[2]);
+      if(l > 1e-6 && nv[2] > l*1e-4) isi('M' + v.map(titik).join('L') + 'Z', warna(nv.map(x => x/l), bahan));
+    }
+    // Kulit di antara dua lingkar bertitik sama. balik = dilihat dari dalam. n = jumlah sisi yang digambar.
+    function kulit(A, B, bahan, balik, n){
+      for(let i = 0; i < (n || A.length); i++){ const j = (i + 1) % A.length; if(balik) quad(A[j], A[i], B[i], B[j], bahan); else quad(A[i], A[j], B[j], B[i], bahan); }
+    }
+    function bidang(L, bahan, arah, lubang){ const nv = tf(arah); if(nv[2] > 1e-4) isi(garis(L) + (lubang ? garis(lubang) : ''), warna(nv, bahan), ' fill-rule="evenodd"'); }
+    // Lingkar kotak bersudut bulat, berlawanan jarum jam. Sisi terakhir (titik terakhir ke titik pertama) adalah sisi y0.
+    function ring(x, y0, y1, r){
+      const L = [], n = 5;
+      [[x - r, y0 + r, -90], [x - r, y1 - r, 0], [r - x, y1 - r, 90], [r - x, y0 + r, 180]].forEach(c => { for(let i = 0; i <= n; i++){ const a = (c[2] + 90*i/n)*Math.PI/180; L.push([c[0] + r*Math.cos(a), c[1] + r*Math.sin(a)]); } });
+      return L;
+    }
+    const Y = u.H/2, T = u.oT/2, zc = (u.yF + u.yB)/2, rt = KARET.rt, depan = M[2][2] > 1e-4, atas = M[2][1] > 0, sisi = atas ? 1 : -1;
+    const lengkung = r => [0, 1, 2, 3].map(i => [r - r*Math.sin(Math.PI/6*i), r - r*Math.cos(Math.PI/6*i)]);   // [jarak dari ujung, geser ke dalam]
+    const tampang = (x, v0, v1, r, y) => ring(x, v0, v1, r).map(q => [q[0], y, -q[1]]);
+    const luar = (y, d) => tampang(u.oW/2 - d, d - T, T - d, KARET.ro - d, y);
+    const rongga = (y, d) => tampang(u.w/2 + d, -u.h/2 - zc - d, u.h/2 - zc + d, KARET.ri + d, y);
+    const muka = (e, z) => ring(u.a + e, -u.b - e, u.b + e, u.r + e).map(q => [q[0], q[1], z]);
+    const mtx = z => 'matrix(' + [M[0][0], -M[1][0], -M[0][1], M[1][1], M[0][2]*z, -M[1][2]*z].map(v => v.toFixed(5)).join(' ') + ')';
+    function tali(sg){
+      const t = u.h - .3, q = y => tampang(u.W/2, -t/2 - zc, t/2 - zc, Math.min(.9, t/2), y), a = sg*Y, b = sg*(Y + o.ext);
+      kulit(q(Math.min(a, b)), q(Math.max(a, b)), 'tali'); bidang(q(b), 'tali', [0, sg, 0]);
+    }
+    // Pelat dengan muka depan di z dan punggung di zb, digeser dy searah strap. Bagian di bawah y0 tidak digambar.
+    function pelat(dy, z, zb, y0){
+      const R = ring(u.l/2, -u.p/2, u.p/2, u.r).map(q => [q[0], Math.max(y0, q[1] + dy)]), di = v => R.map(q => [q[0], q[1], v]);
+      kulit(di(zb), di(z), 'logam');
+      if(!depan){ bidang(di(zb), 'logam', [0, 0, -1]); return; }
+      const nv = [M[0][2], M[1][2], M[2][2]], nada = .4*Math.pow(Math.max(0, v3dot(nv, HV3)), 28) - .55*Math.max(0, .74 - Math.max(0, v3dot(nv, LV3)));
+      const sobek = y0 > -50 ? ' clip-path="url(#' + p + 'c)"' : '';
+      if(sobek) out += '<clipPath id="' + p + 'c"><rect x="-40" y="-60" width="80" height="' + (60 - y0).toFixed(3) + '"/></clipPath>';
+      out += '<g transform="' + mtx(z) + '"><g' + sobek + '><g transform="translate(0 ' + (-dy).toFixed(3) + ')">' + pelatKaret(s, p, u, nada, k < .8) + '</g></g></g>';
+    }
+    const k = o.pasang == null ? 1 : o.pasang, strap = o.strap && k >= 1;
+    // Posisi pelat saat belum terpasang penuh (animasi di tampilan tim).
+    const dy = selip ? (1 - Math.min(1, k/.8))*(Y + u.p/2 + 1.2) : 0, zP = selip ? zc + u.h/2 + Math.max(0, (k - .8)/.2)*u.t : T + (1 - k)*9;
+    if(strap) tali(-sisi);
+    if(!selip && !depan) pelat(0, zP, Math.max(T, zP - u.t), -99);
+    if(strap) bidang(rongga(sisi*Y, rt), 'gelap', [0, sisi, 0]); else kulit(rongga(-Y, 0), rongga(Y, 0), 'gelap', true);
+    const lv = lengkung(rt), jl = lengkung(u.rj);
+    for(let i = 0; i < 3; i++){
+      const a = rongga(sisi*(Y - lv[i][0]), lv[i][1]), b = rongga(sisi*(Y - lv[i + 1][0]), lv[i + 1][1]);
+      if(atas) kulit(a, b, 'karet', true); else kulit(b, a, 'karet', true);
+    }
+    if(selip) pelat(dy, zP, zP - u.t, -99);
+    if(depan){
+      if(!selip) bidang(muka(0, T - u.dalam), 'gelap', [0, 0, 1]);
+      kulit(muka(0, T - u.dalam), muka(0, T - u.rj), 'gelap', true);
+      for(let i = 0; i < 3; i++) kulit(muka(jl[i][1], T - jl[i][0]), muka(jl[i + 1][1], T - jl[i + 1][0]), 'karet', true);
+    }
+    kulit(luar(rt - Y, 0), luar(Y - rt, 0), 'karet', false, ring(1, 0, 1, 0).length - 1);
+    if(depan){
+      const x = u.oW/2 - KARET.ro, y = Y - rt;
+      isi('M' + [[-x, -y], [x, -y], [x, y], [-x, y]].map(q => q.join(' ')).join('L') + 'Z' + kotak(u.a + u.rj, u.b + u.rj, u.r + u.rj), warna([M[0][2], M[1][2], M[2][2]], 'karet'), ' fill-rule="evenodd" transform="' + mtx(T) + '"');
+    }
+    for(let i = 0; i < 3; i++){
+      kulit(luar(Y - lv[i][0], lv[i][1]), luar(Y - lv[i + 1][0], lv[i + 1][1]), 'karet');
+      kulit(luar(lv[i + 1][0] - Y, lv[i + 1][1]), luar(lv[i][0] - Y, lv[i][1]), 'karet');
+    }
+    bidang(luar(sisi*Y, rt), 'karet', [0, sisi, 0], rongga(sisi*Y, rt));
+    if(selip && atas && dy > Y - u.p/2) pelat(dy, zP, zP - u.t, Y);
+    if(!selip && depan) pelat(0, zP, Math.max(T, zP - u.t), -99);
+    if(strap) tali(sisi);
+    return '<svg viewBox="' + (o.vb || [-22, -12, 44, 24]).join(' ') + '" role="img" aria-label="3D Watch Tag Karet ' + esc(fin.label) + '"><defs>' + finishDefs(p, fin) + karetDefs(p) + '</defs>' + out + '</svg>';
+  }
+  // Geser untuk memutar gambar 3D. v = {yaw, pitch}, diubah di tempat.
+  function bisaPutar(box, v, gambar, boleh){
+    let d = null, raf = 0;
+    box.addEventListener('pointerdown', e => { if(boleh && !boleh()) return; d = {x:e.clientX, y:e.clientY, yaw:v.yaw, pitch:v.pitch}; try{ box.setPointerCapture(e.pointerId); }catch(err){} });
+    box.addEventListener('pointermove', e => {
+      if(!d) return;
+      v.yaw = d.yaw + (e.clientX - d.x)*0.6; v.pitch = Math.max(-85, Math.min(85, d.pitch + (e.clientY - d.y)*0.5));
+      cancelAnimationFrame(raf); raf = requestAnimationFrame(gambar);
+    });
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => box.addEventListener(ev, () => { d = null; }));
+  }
+
   function objectSVG(s, p, g, ox, oy){
+    if(s.shape === 'karet') return '<g transform="translate(' + (ox + g.w/2).toFixed(3) + ' ' + (oy + g.h/2).toFixed(3) + ')">' + karetDepan(s, p, karetOf(s)) + '</g>';
     const fin = byId(FINISHES, s.finish), f = byId(FONTS, s.font), sc = byId(STRAPS, s.strap).c;
     let out = face(p, fin, ox, oy, g.w, g.h, g.rx);
     if(s.shape === 'shoe'){
@@ -471,6 +639,7 @@ footer p{margin:0}
     const g = geom(s), sc = byId(STRAPS, s.strap).c, fin = byId(FINISHES, s.finish);
     let vb, body;
     if(s.shape === 'watch'){ vb = [-4, -7, g.w+8, 24]; body = strapRect(WALL, -9, s.width, 28, sc) + objectSVG(s, p, g, 0, 0); }
+    else if(s.shape === 'karet'){ vb = [-4, -5.5, g.w+8, 24]; body = strapRect((g.w - s.width)/2, -9, s.width, 31, sc) + objectSVG(s, p, g, 0, 0); }
     else if(s.shape === 'shoe'){ vb = [-7, -5, 44, 20]; body = strapRect(-9, 1.6, 12.2, 6.8, sc, 0.6) + strapRect(26.8, 1.6, 12.2, 6.8, sc, 0.6) + objectSVG(s, p, g, 0, 0); }
     vb[0] = g.w/2 - CLOSE_W/2; vb[2] = CLOSE_W;
     return '<svg viewBox="' + vb.join(' ') + '" role="img" aria-label="Close-up ' + esc(byId(SHAPES_ALL, s.shape).label) + ' ' + esc(fin.label) + '"><defs>' + finishDefs(p, fin) + '</defs>' + body + '</svg>';
@@ -520,7 +689,7 @@ footer p{margin:0}
     }
     if(ci.shape !== 'pod') b += '<text x="' + cx + '" y="' + (cy+2.6) + '" text-anchor="middle" font-family=\'"IBM Plex Mono",ui-monospace,monospace\' font-weight="500" font-size="7.2" fill="#E9ECEE">06:30</text>';
     const ty = cy + half + 9;
-    const ox = s.shape === 'plate' ? cx - 14.5 : s.shape === 'slot' ? sx - 1.5 : sx - WALL;
+    const ox = cx - g.w/2;
     b += objectSVG(s, p, g, ox, ty);
     return '<svg viewBox="8 -6 84 158" role="img" aria-label="Tag di strap jam"><defs>' + finishDefs(p, fin) + '</defs>' + b + '</svg>';
   }
@@ -537,6 +706,7 @@ footer p{margin:0}
     if(AVAILABLE_WIDTHS.indexOf(st.width) < 0) return {k:'bad', t:'Strap ' + st.width + ' mm belum tersedia. Pilih Shoe Tag.'};
     if(w && w.w != null && w.w !== st.width) return {k:'warn', t:'Strap bawaan jam ini ' + mm(w.w) + ' mm, kamu pilih ' + st.width + ' mm.'};
     if(w && w.w == null) return {k:'warn', t:'Lebar strap jam ini belum diketahui. Ukur dulu, lalu pilih lebar.'};
+    if(st.shape === 'karet') return {k:'ok', t:'Untuk strap ' + st.width + ' mm. Ukuran tag ' + tagSize(st) + '.'};
     return {k:'ok', t:'Strap ' + st.width + ' mm tersedia. Ukuran tag ' + tagSize(st) + '.'};
   }
   function textCheck(){
@@ -548,7 +718,7 @@ footer p{margin:0}
   }
   function finishCheck(){
     const fin = byId(FINISHES, st.finish);
-    if(fin.status === 'ok') return {k:'ok', t:fin.label + ' tersedia.'};
+    if(fin.status === 'ok') return {k:'ok', t:byId(SHAPES_ALL, st.shape).konsep ? 'Pelat ' + fin.label.toLowerCase() + '.' : fin.label + ' tersedia.'};
     if(fin.status === 'soon') return {k:'bad', t:fin.label + ' segera hadir, belum bisa dipesan.'};
     return {k:'bad', t:fin.label + ' belum tersedia.'};
   }
@@ -556,6 +726,7 @@ footer p{margin:0}
     const w = getW(st.watchKey), L = linesFor(st).filter(l => l.trim());
     const out = ['Hi kak, aku [Nama Kamu].', 'Mau order 1 pcs dengan detail berikut:'];
     out.push('- Produk: ' + byId(SHAPES_ALL, st.shape).label + (isWatch(st) ? ', strap ' + st.width + ' mm' : '') + ' (' + tagSize(st) + ')');
+    if(st.shape === 'karet') out.push('- Pelat: ' + byId(PASANG, st.pasang).label.toLowerCase());
     out.push('- Finishing: ' + byId(FINISHES, st.finish).label);
     out.push('- Font: ' + byId(FONTS, st.font).label);
     if(L.length === 1) out.push('- Teks: ' + L[0]);
@@ -622,7 +793,10 @@ footer p{margin:0}
     $('#upper').checked = !!st.upper;
     $('#two').checked = !!st.two;
     $('#two-wrap').hidden = !isWatch(st);
-    $('#shape-note').textContent = byId(SHAPES_ALL, st.shape).note;
+    $('#shape-note').textContent = byId(SHAPES_ALL, st.shape).note + (st.shape === 'karet' ? ' ' + byId(PASANG, st.pasang).note : '');
+    $('#karet-opt').hidden = st.shape !== 'karet';
+    segButtons($('#pasang-seg'), PASANG, byId(PASANG, st.pasang).id, id => { st.pasang = id; render(); }, it => esc(it.label));
+    segButtons($('#lihat-seg'), LIHAT, lihat3D(st) ? '3d' : 'depan', id => { st.lihat = id; render(); }, it => esc(it.label));
   }
 
   function renderLines(){
@@ -674,20 +848,29 @@ footer p{margin:0}
     $('#text-note').textContent = bad.length ? 'Karakter ini belum bisa digrafir: ' + bad.join(' ') + '. Yang bisa: huruf, angka, spasi, + - . / : ! dan ♥.' : '';
   }
 
+  const putar = {yaw:-26, pitch:18};   // arah pratinjau 3D Watch Tag Karet
+  function drawClose(){
+    const d3 = lihat3D(st), box = $('#v-close');
+    box.innerHTML = d3 ? karet3D(st, 'c', karetOf(st), {yaw:putar.yaw, pitch:putar.pitch, strap:true, ext:40}) : closeSVG(st, 'c');
+    box.classList.toggle('putar', d3);
+    $('#lbl-close').textContent = d3 ? '3D, geser untuk memutar' : 'Close-up';
+  }
   function render(){
-    const g = geom(st), fitted = fitLines(st, g), lim = charLimit(st);
-    $('#v-close').innerHTML = closeSVG(st, 'c');
+    const g = geom(st), fitted = fitLines(st, g), lim = charLimit(st), konsep = !!byId(SHAPES_ALL, st.shape).konsep;
+    drawClose();
     $('#v-ctx').innerHTML = ctxSVG(st, 'x');
     $('#lbl-ctx').textContent = st.shape === 'shoe' ? 'Di tali sepatu' : 'Di jam';
     renderControls();
     renderLineStates();
     const checks = [sizeCheck(), textCheck(), finishCheck()];
+    if(konsep) checks.unshift({k:'warn', t:byId(SHAPES_ALL, st.shape).label + ' masih konsep, belum dijual.'});
     $('#check').innerHTML = '<div class="check-title">Cek pesanan</div>' + checks.map(c => '<div class="ck ' + c.k + '"><span class="ck-i">' + (c.k === 'ok' ? '✓' : c.k === 'warn' ? '!' : '✕') + '</span><span>' + esc(c.t) + '</span></div>').join('');
-    const canOrder = checks.every(c => c.k !== 'bad');
+    const canOrder = !konsep && checks.every(c => c.k !== 'bad');
     $('#order-btn').disabled = !canOrder;
     $('#order-btn').textContent = WA_NUMBER ? 'Pesan via WhatsApp' : 'Salin teks pesanan';
-    $('#order-note').textContent = canOrder ? (WA_NUMBER ? '' : 'Tempel di chat WhatsApp Klosr.') : 'Perbaiki yang bertanda ✕ dulu.';
+    $('#order-note').textContent = canOrder ? (WA_NUMBER ? '' : 'Tempel di chat WhatsApp Klosr.') : konsep ? 'Belum bisa dipesan.' : 'Perbaiki yang bertanda ✕ dulu.';
     $('#order-msg').textContent = orderText();
+    $('#order-preview').hidden = konsep;
     const w = getW(st.watchKey);
     if(w){
       const team = TEAM ? '<p class="note">Strap ' + (w.w == null ? '?' : mm(w.w) + ' mm') + ' · ' + esc(w.conf) + (w.att ? ' · ' + esc(w.att) : '') + (w.src ? ' · <a href="' + esc(w.src) + '" target="_blank" rel="noopener">lihat sumber</a>' : '') + '</p>' : '';
@@ -714,6 +897,7 @@ footer p{margin:0}
   }
 
 
+  bisaPutar($('#v-close'), putar, drawClose, () => lihat3D(st));
   $('#watch-q').addEventListener('input', () => { activeIdx = -1; renderResults(); });
   $('#watch-q').addEventListener('keydown', e => {
     if($('#watch-results').hidden) return;
